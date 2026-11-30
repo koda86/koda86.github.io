@@ -3128,7 +3128,7 @@ M = 400; B = 500; n = 60</code></pre>
   <pubDate>Mon, 23 Nov 2026 23:00:00 GMT</pubDate>
 </item>
 <item>
-  <title>Intuition on reduced variance estimates in pointwise vs. functional analyses</title>
+  <title>Same pointwise variance, different uncertainty?</title>
   <dc:creator>Daniel Koska</dc:creator>
   <link>https://koda86.github.io/posts/2026-01-27-intuition_pointwise.html</link>
   <description><![CDATA[ 
@@ -3136,146 +3136,618 @@ M = 400; B = 500; n = 60</code></pre>
 
 
 
-<!-- --- -->
-<!--   title: "Intuition on reduced variance estimates in pointwise vs. functional analyses" -->
-<!-- date: 2026-01-27 -->
-<!-- categories: [statistics, time series, functional data analysis] -->
-<!-- format: -->
-<!--   html: -->
-<!--   toc: true -->
-<!-- code-fold: true -->
-<!-- code-tools: true -->
-<!-- --- -->
-<section id="motivation" class="level2">
-<h2 class="anchored" data-anchor-id="motivation">Motivation</h2>
-<p>It is well established in the statistical literature that pointwise statistics underestimate uncertainty when applied to time series data. I have already written about this issue a couple of times, most often in the context of pointwise versus functional confidence or prediction bands.</p>
-<p>The typical explanation usually given is technically correct but somewhat unsatisfying:</p>
-<blockquote class="blockquote">
-<p><em>Pointwise methods treat time points as independent, even though time series are correlated.</em></p>
-</blockquote>
-<p>While this statement certainly identifies the problem, it often stops one intuition step too early (imho). In other words, it does not fully explain why this independence assumption is problematic in practice, nor how it leads to underestimated uncertainty at the level of the entire curve.</p>
-<p>This post is an attempt to fill that gap. I try to deliberately avoid formulas where possible and focus on the underlying mechanism.</p>
-<hr>
+<p>I have written about pointwise vs.&nbsp;simultaneous confidence and prediction bands a couple of times. The usual explanation for why the two differ has a lot to do with dependence across time points. While this is certainly relevant, I always felt that the explanation stops one intuition step too early.</p>
+<p>What I find helpful is to think about the different ways in which a curve can vary. A curve can shift up and down as a whole, change its shape or exhibit local fluctuations. Not all of these are independent of one another.</p>
+<section id="a-little-thought-experiment" class="level3">
+<h3 class="anchored" data-anchor-id="a-little-thought-experiment">A little thought experiment</h3>
+<p>Imagine a set of curves that all have the same shape and differ only by a vertical offset. Some curves are higher than others, but that’s pretty much it. Knowing how far a curve deviates from the mean at one time point tells us how far it deviates at every other time point. There is only one independent way in which the curves can vary.</p>
+<p>Now imagine a second set of curves with two independent sources of variation that change their shape. I use a sine and a cosine component with independent standard normal coefficients, so the curves can vary in amplitude and phase. Since <img src="https://latex.codecogs.com/png.latex?%5Csin%5E2(x)+%5Ccos%5E2(x)=1">, the pointwise variance is exactly the same as in the first scenario (namely 1).</p>
+<p>Let’s simulate 25 curves in each scenario and add two types of prediction bands. The first is a theoretical 95% pointwise band, assuming the population mean and SD are known. The second is a nominal 95% simultaneous prediction band estimated from the simulated curves using <a href="https://CRAN.R-project.org/package=funbootband">funbootband</a>. One Fourier harmonic is enough to reconstruct these particular curves exactly.</p>
+<div class="cell">
+<details class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1" style="background: #f1f3f5;"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb1-1"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">library</span>(ggplot2)</span>
+<span id="cb1-2"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">library</span>(reshape2)</span>
+<span id="cb1-3"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">library</span>(funbootband)</span>
+<span id="cb1-4"></span>
+<span id="cb1-5"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">set.seed</span>(<span class="dv" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">1</span>)</span>
+<span id="cb1-6"></span>
+<span id="cb1-7">t <span class="ot" style="color: #003B4F;
+background-color: null;
+font-style: inherit;">&lt;-</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">seq</span>(<span class="dv" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">0</span>, <span class="dv" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">1</span>, <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">length.out =</span> <span class="dv" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">201</span>)</span>
+<span id="cb1-8">n <span class="ot" style="color: #003B4F;
+background-color: null;
+font-style: inherit;">&lt;-</span> <span class="dv" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">25</span></span>
+<span id="cb1-9">mu <span class="ot" style="color: #003B4F;
+background-color: null;
+font-style: inherit;">&lt;-</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">sin</span>(<span class="dv" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">2</span> <span class="sc" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">*</span> pi <span class="sc" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">*</span> t)</span>
+<span id="cb1-10">z <span class="ot" style="color: #003B4F;
+background-color: null;
+font-style: inherit;">&lt;-</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">qnorm</span>(.<span class="dv" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">975</span>)</span>
+<span id="cb1-11"></span>
+<span id="cb1-12"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># Two scenarios with identical pointwise variance</span></span>
+<span id="cb1-13">Y1 <span class="ot" style="color: #003B4F;
+background-color: null;
+font-style: inherit;">&lt;-</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">outer</span>(mu, <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">rep</span>(<span class="dv" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">1</span>, n)) <span class="sc" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">+</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">rep</span>(<span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">rnorm</span>(n), <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">each =</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">length</span>(t))</span>
+<span id="cb1-14"></span>
+<span id="cb1-15">Y2 <span class="ot" style="color: #003B4F;
+background-color: null;
+font-style: inherit;">&lt;-</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">outer</span>(mu, <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">rep</span>(<span class="dv" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">1</span>, n)) <span class="sc" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">+</span></span>
+<span id="cb1-16">  <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">outer</span>(<span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">cos</span>(<span class="dv" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">2</span> <span class="sc" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">*</span> pi <span class="sc" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">*</span> t), <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">rnorm</span>(n)) <span class="sc" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">+</span></span>
+<span id="cb1-17">  <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">outer</span>(<span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">sin</span>(<span class="dv" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">2</span> <span class="sc" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">*</span> pi <span class="sc" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">*</span> t), <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">rnorm</span>(n))</span>
+<span id="cb1-18"></span>
+<span id="cb1-19"></span>
+<span id="cb1-20"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># calculate simultaneous prediction bands</span></span>
+<span id="cb1-21">pb1 <span class="ot" style="color: #003B4F;
+background-color: null;
+font-style: inherit;">&lt;-</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">band</span>(Y1, <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">type =</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"prediction"</span>, <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">alpha =</span> .<span class="dv" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">05</span>,</span>
+<span id="cb1-22">            <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">k.coef =</span> <span class="dv" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">1</span>, <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">B =</span> <span class="dv" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">500</span>)</span>
+<span id="cb1-23"></span>
+<span id="cb1-24">pb2 <span class="ot" style="color: #003B4F;
+background-color: null;
+font-style: inherit;">&lt;-</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">band</span>(Y2, <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">type =</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"prediction"</span>, <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">alpha =</span> .<span class="dv" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">05</span>,</span>
+<span id="cb1-25">            <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">k.coef =</span> <span class="dv" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">1</span>, <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">B =</span> <span class="dv" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">500</span>)</span>
+<span id="cb1-26"></span>
+<span id="cb1-27"></span>
+<span id="cb1-28">scenarios <span class="ot" style="color: #003B4F;
+background-color: null;
+font-style: inherit;">&lt;-</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">c</span>(<span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"Vertical shifts"</span>, <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"Changes in shape"</span>)</span>
+<span id="cb1-29">Y <span class="ot" style="color: #003B4F;
+background-color: null;
+font-style: inherit;">&lt;-</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">list</span>(Y1, Y2)</span>
+<span id="cb1-30">pb <span class="ot" style="color: #003B4F;
+background-color: null;
+font-style: inherit;">&lt;-</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">list</span>(pb1, pb2)</span>
+<span id="cb1-31"></span>
+<span id="cb1-32">df <span class="ot" style="color: #003B4F;
+background-color: null;
+font-style: inherit;">&lt;-</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">data.frame</span>()</span>
+<span id="cb1-33">bounds <span class="ot" style="color: #003B4F;
+background-color: null;
+font-style: inherit;">&lt;-</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">data.frame</span>()</span>
+<span id="cb1-34"></span>
+<span id="cb1-35"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># prepare data for plotting</span></span>
+<span id="cb1-36"><span class="cf" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">for</span> (i <span class="cf" style="color: #003B4F;
+background-color: null;
+font-weight: bold;
+font-style: inherit;">in</span> <span class="dv" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">1</span><span class="sc" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">:</span><span class="dv" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">2</span>) {</span>
+<span id="cb1-37">  </span>
+<span id="cb1-38">  <span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># does the whole curve stay within the pointwise limits?</span></span>
+<span id="cb1-39">  inside <span class="ot" style="color: #003B4F;
+background-color: null;
+font-style: inherit;">&lt;-</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">apply</span>(<span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">abs</span>(Y[[i]] <span class="sc" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">-</span> mu) <span class="sc" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">&lt;=</span> z, <span class="dv" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">2</span>, all)</span>
+<span id="cb1-40">  </span>
+<span id="cb1-41">  tmp <span class="ot" style="color: #003B4F;
+background-color: null;
+font-style: inherit;">&lt;-</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">melt</span>(Y[[i]])</span>
+<span id="cb1-42">  <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">names</span>(tmp) <span class="ot" style="color: #003B4F;
+background-color: null;
+font-style: inherit;">&lt;-</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">c</span>(<span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"time"</span>, <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"curve"</span>, <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"y"</span>)</span>
+<span id="cb1-43">  </span>
+<span id="cb1-44">  tmp<span class="sc" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">$</span>t <span class="ot" style="color: #003B4F;
+background-color: null;
+font-style: inherit;">&lt;-</span> t[tmp<span class="sc" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">$</span>time]</span>
+<span id="cb1-45">  tmp<span class="sc" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">$</span>scenario <span class="ot" style="color: #003B4F;
+background-color: null;
+font-style: inherit;">&lt;-</span> scenarios[i]</span>
+<span id="cb1-46">  tmp<span class="sc" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">$</span>coverage <span class="ot" style="color: #003B4F;
+background-color: null;
+font-style: inherit;">&lt;-</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">ifelse</span>(inside[tmp<span class="sc" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">$</span>curve], <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"Inside"</span>, <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"Outside"</span>)</span>
+<span id="cb1-47">  </span>
+<span id="cb1-48">  df <span class="ot" style="color: #003B4F;
+background-color: null;
+font-style: inherit;">&lt;-</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">rbind</span>(df, tmp)</span>
+<span id="cb1-49">  </span>
+<span id="cb1-50">  bounds <span class="ot" style="color: #003B4F;
+background-color: null;
+font-style: inherit;">&lt;-</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">rbind</span>(bounds,</span>
+<span id="cb1-51">                  <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">data.frame</span>(<span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">t =</span> t,</span>
+<span id="cb1-52">                             <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">mean =</span> pb[[i]]<span class="sc" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">$</span>mean,</span>
+<span id="cb1-53">                             <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">lower =</span> pb[[i]]<span class="sc" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">$</span>lower,</span>
+<span id="cb1-54">                             <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">upper =</span> pb[[i]]<span class="sc" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">$</span>upper,</span>
+<span id="cb1-55">                             <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">scenario =</span> scenarios[i]))</span>
+<span id="cb1-56">}</span>
+<span id="cb1-57"></span>
+<span id="cb1-58">df<span class="sc" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">$</span>scenario <span class="ot" style="color: #003B4F;
+background-color: null;
+font-style: inherit;">&lt;-</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">factor</span>(df<span class="sc" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">$</span>scenario, <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">levels =</span> scenarios)</span>
+<span id="cb1-59">df<span class="sc" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">$</span>coverage <span class="ot" style="color: #003B4F;
+background-color: null;
+font-style: inherit;">&lt;-</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">factor</span>(df<span class="sc" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">$</span>coverage, <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">levels =</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">c</span>(<span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"Inside"</span>, <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"Outside"</span>))</span>
+<span id="cb1-60">bounds<span class="sc" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">$</span>scenario <span class="ot" style="color: #003B4F;
+background-color: null;
+font-style: inherit;">&lt;-</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">factor</span>(bounds<span class="sc" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">$</span>scenario, <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">levels =</span> scenarios)</span>
+<span id="cb1-61"></span>
+<span id="cb1-62"></span>
+<span id="cb1-63"><span class="co" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;"># theoretical pointwise limits (same for both scenarios)</span></span>
+<span id="cb1-64">pw <span class="ot" style="color: #003B4F;
+background-color: null;
+font-style: inherit;">&lt;-</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">data.frame</span>(<span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">t =</span> t, <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">lower =</span> mu <span class="sc" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">-</span> z, <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">upper =</span> mu <span class="sc" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">+</span> z)</span>
+<span id="cb1-65"></span>
+<span id="cb1-66"></span>
+<span id="cb1-67"><span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">ggplot</span>(df, <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">aes</span>(t, y)) <span class="sc" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">+</span></span>
+<span id="cb1-68">  <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">geom_ribbon</span>(<span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">data =</span> bounds, </span>
+<span id="cb1-69">              <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">aes</span>(<span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">x =</span> t, <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">ymin =</span> lower, <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">ymax =</span> upper),</span>
+<span id="cb1-70">              <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">inherit.aes =</span> <span class="cn" style="color: #8f5902;
+background-color: null;
+font-style: inherit;">FALSE</span>, <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">fill =</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"grey85"</span>) <span class="sc" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">+</span></span>
+<span id="cb1-71">  <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">geom_line</span>(<span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">aes</span>(<span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">group =</span> curve, <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">colour =</span> coverage),</span>
+<span id="cb1-72">            <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">alpha =</span> .<span class="dv" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">7</span>, <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">linewidth =</span> .<span class="dv" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">45</span>) <span class="sc" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">+</span></span>
+<span id="cb1-73">  <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">geom_line</span>(<span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">data =</span> bounds, <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">aes</span>(t, mean),</span>
+<span id="cb1-74">            <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">inherit.aes =</span> <span class="cn" style="color: #8f5902;
+background-color: null;
+font-style: inherit;">FALSE</span>,</span>
+<span id="cb1-75">            <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">linewidth =</span> .<span class="dv" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">8</span>, <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">linetype =</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"dashed"</span>) <span class="sc" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">+</span></span>
+<span id="cb1-76">  <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">geom_line</span>(<span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">data =</span> pw, <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">aes</span>(t, lower),</span>
+<span id="cb1-77">            <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">inherit.aes =</span> <span class="cn" style="color: #8f5902;
+background-color: null;
+font-style: inherit;">FALSE</span>, <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">linetype =</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"dotted"</span>) <span class="sc" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">+</span></span>
+<span id="cb1-78">  <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">geom_line</span>(<span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">data =</span> pw, <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">aes</span>(t, upper),</span>
+<span id="cb1-79">            <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">inherit.aes =</span> <span class="cn" style="color: #8f5902;
+background-color: null;
+font-style: inherit;">FALSE</span>, <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">linetype =</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"dotted"</span>) <span class="sc" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">+</span></span>
+<span id="cb1-80">  <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">facet_wrap</span>(<span class="sc" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">~</span> scenario) <span class="sc" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">+</span></span>
+<span id="cb1-81">  <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">scale_colour_manual</span>(<span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">values =</span> <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">c</span>(<span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"Inside"</span> <span class="ot" style="color: #003B4F;
+background-color: null;
+font-style: inherit;">=</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"grey45"</span>,</span>
+<span id="cb1-82">                                 <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"Outside"</span> <span class="ot" style="color: #003B4F;
+background-color: null;
+font-style: inherit;">=</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"#D55E00"</span>),</span>
+<span id="cb1-83">                      <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">drop =</span> <span class="cn" style="color: #8f5902;
+background-color: null;
+font-style: inherit;">FALSE</span>) <span class="sc" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">+</span></span>
+<span id="cb1-84">  <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">labs</span>(<span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">x =</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"Normalized domain"</span>, <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">y =</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"Signal"</span>, <span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">colour =</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"Pointwise band"</span>) <span class="sc" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">+</span></span>
+<span id="cb1-85">  <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">theme_minimal</span>(<span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">base_size =</span> <span class="dv" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">12</span>) <span class="sc" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">+</span></span>
+<span id="cb1-86">  <span class="fu" style="color: #4758AB;
+background-color: null;
+font-style: inherit;">theme</span>(<span class="at" style="color: #657422;
+background-color: null;
+font-style: inherit;">legend.position =</span> <span class="st" style="color: #20794D;
+background-color: null;
+font-style: inherit;">"bottom"</span>)</span></code></pre></div></div>
+</details>
+<div class="cell-output-display">
+<div id="fig-curves-and-bands" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-curves-and-bands-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="https://koda86.github.io/posts/2026-01-27-intuition_pointwise_files/figure-html/fig-curves-and-bands-1.png" class="img-fluid figure-img" width="864">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-curves-and-bands-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;1: Theoretical 95% pointwise prediction limits (dotted lines) and estimated 95% simultaneous prediction bands (grey areas). Orange curves leave the pointwise band at least once on the grid.
+</figcaption>
+</figure>
+</div>
+</div>
+</div>
+<p>The dotted lines in Figure&nbsp;1 are the theoretical pointwise prediction limits. They are identical in both panels because the population mean and pointwise SD are identical. At any given time point, the probability of a new observation lying between these lines is 95%.</p>
+<p>The grey area is the estimated simultaneous prediction band, and the dashed line is the estimated mean. Orange curves are those that leave the dotted limits at least once. On the left, a curve can only move up or down as a whole. On the right, a curve can cross the limits in one region while staying well within them elsewhere.</p>
+<p>The grey bands are estimated separately from the two samples of 25 curves, so their widths also reflect sampling and bootstrap variability. The figure is meant to illustrate the difference between the two types of bands, not to validate their empirical coverage.</p>
 </section>
-<section id="what-variance-is-actually-trying-to-quantify" class="level2">
-<h2 class="anchored" data-anchor-id="what-variance-is-actually-trying-to-quantify">What variance is actually trying to quantify</h2>
-<p>At a conceptual level, variance answers a very simple question:</p>
-<blockquote class="blockquote">
-<p><em>How freely can the object I observe fluctuate around its mean?</em></p>
-</blockquote>
-<p>For scalar data, this is straightforward: values scatter up and down, and variance quantifies that scatter.</p>
-<p>For time series, however, the object of interest is not a single value, but a <strong>curve</strong>.<br>
-And curves can fluctuate in very different ways:</p>
-<ul>
-<li>by shifting up or down as a whole<br>
-</li>
-<li>by bending smoothly<br>
-</li>
-<li>by changing shape or timing<br>
-</li>
-<li>by exhibiting local noise</li>
-</ul>
-<p>The crucial point is that <strong>not all of these fluctuation patterns are independent</strong>.</p>
-<hr>
+<section id="where-things-get-interesting" class="level3">
+<h3 class="anchored" data-anchor-id="where-things-get-interesting">Where things get interesting</h3>
+<p>In the first scenario a curve is either inside the theoretical pointwise band everywhere or outside it everywhere. So the probability of covering an entire curve with this band is still 95%.</p>
+<p>In the second scenario, a curve can leave the pointwise band in several places. For these particular curves, the theoretical probability of covering the entire continuous curve can actually be calculated quite easily. The numbers below refer to the dotted limits, not the estimated grey bands.</p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">Scenario</th>
+<th style="text-align: right;">Coverage at one time point</th>
+<th style="text-align: right;">Coverage of the entire curve</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">Vertical shifts</td>
+<td style="text-align: right;">95%</td>
+<td style="text-align: right;">95%</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">Changes in shape</td>
+<td style="text-align: right;">95%</td>
+<td style="text-align: right;">85.3%</td>
+</tr>
+</tbody>
+</table>
+<p>Quite a difference given that both sets of curves have exactly the same theoretical pointwise variance. To achieve 95% simultaneous coverage with symmetric bands of constant width around the known mean, the first scenario needs a half-width of just 1.96 SDs, while the second needs 2.45 SDs. That is about 25% wider, even though the pointwise variance hasn’t changed at all.</p>
+<p>As another (rather extreme) example, if values at ten time points were completely independent, the probability of covering all ten with a 95% pointwise band would be <img src="https://latex.codecogs.com/png.latex?0.95%5E%7B10%7D">, or about 60%. The issue is not that the pointwise variance is underestimated. It is that there are more opportunities for the curve to leave the band.</p>
 </section>
-<section id="degrees-of-freedom-as-independent-ways-to-vary" class="level2">
-<h2 class="anchored" data-anchor-id="degrees-of-freedom-as-independent-ways-to-vary">Degrees of freedom as “independent ways to vary”</h2>
-<p>A helpful intuition is to think of degrees of freedom not as a number in a formula, but as:</p>
-<blockquote class="blockquote">
-<p><strong>The number of independent ways in which the data can meaningfully vary.</strong></p>
-</blockquote>
-<p>If a curve could vary independently at every time point, pointwise statistics would be appropriate.</p>
-<p>Most real time series, however, do not behave like that.</p>
-<hr>
-</section>
-<section id="a-thought-experiment-curves-that-only-shift-vertically" class="level2">
-<h2 class="anchored" data-anchor-id="a-thought-experiment-curves-that-only-shift-vertically">A thought experiment: curves that only shift vertically</h2>
-<p>Consider an extreme but instructive example.</p>
-<p>Assume that all observed curves share exactly the same shape and differ <strong>only by a vertical offset</strong>:</p>
-<ul>
-<li>one subject’s curve is always slightly higher<br>
-</li>
-<li>another subject’s curve is always slightly lower</li>
-</ul>
-<p>Importantly:</p>
-<ul>
-<li><p>there <em>is</em> real variability between curves<br>
-</p></li>
-<li><p>this variability can be large<br>
-</p></li>
-<li><p>but it is driven by <strong>a single latent factor</strong></p>
-<p>In other words, the entire curve can move — but only in one direction.</p></li>
-</ul>
-<hr>
-</section>
-<section id="what-pointwise-variance-sees-and-what-it-misses" class="level2">
-<h2 class="anchored" data-anchor-id="what-pointwise-variance-sees-and-what-it-misses">What pointwise variance sees (and what it misses)</h2>
-<p>If we compute pointwise variance across curves at each time point, we will indeed observe scatter:</p>
-<ul>
-<li>at every time point, curves differ<br>
-</li>
-<li>pointwise variance can be substantial</li>
-</ul>
-<p>So far, nothing is “wrong”.</p>
-<p>The problem arises when these variances are <strong>implicitly interpreted as independent information across time</strong>.</p>
-<p>Pointwise reasoning silently assumes:</p>
-<blockquote class="blockquote">
-<p><em>Each time point reflects a different aspect of variability.</em></p>
-</blockquote>
-<p>But in the vertical-shift example, this is false:</p>
-<ul>
-<li>every time point reflects <strong>the same underlying fluctuation</strong></li>
-<li>no new information is gained by observing additional time points</li>
-</ul>
-<p>The same variability is simply being <strong>repeated over time</strong>.</p>
-<hr>
-</section>
-<section id="variance-dilution-spreading-one-fluctuation-across-many-points" class="level2">
-<h2 class="anchored" data-anchor-id="variance-dilution-spreading-one-fluctuation-across-many-points">Variance dilution: spreading one fluctuation across many points</h2>
-<p>Here is the key intuition.</p>
-<p>The total amount of variability in the data is fixed.<br>
-If that variability lives in <strong>one coherent direction</strong> (e.g.&nbsp;a global vertical shift), then uncertainty about the curve as a whole should be <strong>large</strong>.</p>
-<p>Pointwise methods, however, implicitly:</p>
-<ul>
-<li>treat each time point as an independent degree of freedom<br>
-</li>
-<li>distribute this single source of variability across many assumed degrees of freedom<br>
-</li>
-<li>thereby making uncertainty at each point look deceptively small</li>
-</ul>
-<p>This is not because variance is computed incorrectly, but because it is <strong>assigned to the wrong level of the data structure</strong>.</p>
-<p>The variability belongs to the curve — not to individual time points.</p>
-<hr>
-<p>## Why this matters for inference</p>
-<p>This mismatch becomes relevant whenever we ask <strong>curve-level questions</strong>, for example:</p>
-<ul>
-<li><em>Does a new curve lie within the expected range?</em><br>
-</li>
-<li><em>How uncertain is the entire trajectory?</em><br>
-</li>
-<li><em>Do two functional signals differ in a meaningful way?</em></li>
-</ul>
-<p>Pointwise bands answer a weaker question:</p>
-<blockquote class="blockquote">
-<p><em>Is this value plausible at this specific time point?</em></p>
-</blockquote>
-<p>Functional inference addresses a stronger one:</p>
-<blockquote class="blockquote">
-<p><em>Is the entire curve plausible as a single object?</em></p>
-</blockquote>
-<p>By ignoring how tightly time points are coupled, pointwise methods underestimate how often <strong>whole curves</strong> should be considered unusual.</p>
-<hr>
-</section>
-<section id="optional-illustration" class="level2">
-<h2 class="anchored" data-anchor-id="optional-illustration">Optional illustration</h2>
-<p>The following simple simulation illustrates the idea.<br>
-All curves differ only by a vertical shift.</p>
-<p>library(tidyverse)</p>
-<p>set.seed(1)</p>
-<p>t &lt;- seq(0, 1, length.out = 100) n &lt;- 30</p>
-<p>offsets &lt;- rnorm(n, sd = 1)</p>
-<p>df &lt;- purrr::map_dfr(seq_len(n), function(i) { tibble( t = t, y = sin(2 * pi * t) + offsets[i], id = i ) })</p>
-<p>df %&gt;% ggplot(aes(t, y, group = id)) + geom_line(alpha = 0.5) + stat_summary( aes(group = 1), fun = mean, geom = “line”, linewidth = 1.2 ) + theme_minimal() + labs( title = “Curves differ only by a vertical shift”, subtitle = “Pointwise variance is identical across time but reflects one shared fluctuation”, x = “Time”, y = “Signal” )</p>
+<section id="what-i-take-away" class="level3">
+<h3 class="anchored" data-anchor-id="what-i-take-away">What I take away</h3>
+<p>Pointwise variance tells us how much curves vary at a particular time point, but it doesn’t tell us how they vary together across time. This is what makes the covariance structure so important when constructing simultaneous bands.</p>
+<p>I have used prediction bands here because I find the intuition easier to grasp with individual curves, but the same distinction applies to confidence bands for a mean function (where it is the dependence across time points of the estimated mean that matters).</p>
 
 
 <!-- -->

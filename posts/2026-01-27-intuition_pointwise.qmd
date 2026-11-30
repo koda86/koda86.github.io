@@ -1,190 +1,157 @@
 ---
-title: "Intuition on reduced variance estimates in pointwise vs. functional analyses"
+title: "Same pointwise variance, different uncertainty?"
 author: "Daniel Koska"
 date: 2026-01-27
 categories: [statistics, time series, functional data analysis]
+description: "A short thought experiment on why pointwise and simultaneous prediction bands are not necessarily the same thing."
 format:
   html:
     toc: true
-    toc-depth: 2
+    toc-depth: 3
+    code-fold: true
 page-layout: article
+execute:
+  warning: false
+  message: false
 ---
 
-<!-- --- -->
-<!--   title: "Intuition on reduced variance estimates in pointwise vs. functional analyses" -->
-<!-- date: 2026-01-27 -->
-<!-- categories: [statistics, time series, functional data analysis] -->
-<!-- format: -->
-<!--   html: -->
-<!--   toc: true -->
-<!-- code-fold: true -->
-<!-- code-tools: true -->
-<!-- --- -->
-  
-## Motivation
-  
-It is well established in the statistical literature that pointwise statistics underestimate uncertainty when applied to time series data. I have already written about this issue a couple of times, most often in the context of pointwise versus functional confidence or prediction bands.
+I have written about pointwise vs. simultaneous confidence and prediction bands a couple of times. The usual explanation for why the two differ has a lot to do with dependence across time points. While this is certainly relevant, I always felt that the explanation stops one intuition step too early.
 
-The typical explanation usually given is technically correct but somewhat unsatisfying: 
-  
-  > *Pointwise methods treat time points as independent, even though time series are correlated.*
-  
-While this statement certainly identifies the problem, it often stops one intuition step too early (imho). In other words, it does not fully explain why this independence assumption is problematic in practice, nor how it leads to underestimated uncertainty at the level of the entire curve.
+What I find helpful is to think about the different ways in which a curve can vary. A curve can shift up and down as a whole, change its shape or exhibit local fluctuations. Not all of these are independent of one another.
 
-This post is an attempt to fill that gap. I try to deliberately avoid formulas where possible and focus on the underlying mechanism.
+### A little thought experiment
 
----
-  
-## What variance is actually trying to quantify
-  
-  At a conceptual level, variance answers a very simple question:
-  
-  > *How freely can the object I observe fluctuate around its mean?*
-  
-  For scalar data, this is straightforward: values scatter up and down, and variance quantifies that scatter.
+Imagine a set of curves that all have the same shape and differ only by a vertical offset. Some curves are higher than others, but that's pretty much it. Knowing how far a curve deviates from the mean at one time point tells us how far it deviates at every other time point. There is only one independent way in which the curves can vary.
 
-For time series, however, the object of interest is not a single value, but a **curve**.  
-And curves can fluctuate in very different ways:
-  
-  - by shifting up or down as a whole  
-- by bending smoothly  
-- by changing shape or timing  
-- by exhibiting local noise  
+Now imagine a second set of curves with two independent sources of variation that change their shape. I use a sine and a cosine component with independent standard normal coefficients, so the curves can vary in amplitude and phase. Since $\sin^2(x)+\cos^2(x)=1$, the pointwise variance is exactly the same as in the first scenario (namely 1).
 
-The crucial point is that **not all of these fluctuation patterns are independent**.
-
----
-  
-## Degrees of freedom as “independent ways to vary”
-  
-  A helpful intuition is to think of degrees of freedom not as a number in a formula, but as:
-  
-  > **The number of independent ways in which the data can meaningfully vary.**
-  
-  If a curve could vary independently at every time point, pointwise statistics would be appropriate.
-
-Most real time series, however, do not behave like that.
-
----
-  
-## A thought experiment: curves that only shift vertically
-  
-  Consider an extreme but instructive example.
-
-Assume that all observed curves share exactly the same shape and differ **only by a vertical offset**:
-  
-  - one subject’s curve is always slightly higher  
-- another subject’s curve is always slightly lower  
-
-Importantly:
-  
-  - there *is* real variability between curves  
-- this variability can be large  
-- but it is driven by **a single latent factor**
-  
-  In other words, the entire curve can move — but only in one direction.
-
----
-  
-## What pointwise variance sees (and what it misses)
-  
-  If we compute pointwise variance across curves at each time point, we will indeed observe scatter:
-  
-  - at every time point, curves differ  
-- pointwise variance can be substantial  
-
-So far, nothing is “wrong”.
-
-The problem arises when these variances are **implicitly interpreted as independent information across time**.
-
-Pointwise reasoning silently assumes:
-  
-  > *Each time point reflects a different aspect of variability.*
-  
-  But in the vertical-shift example, this is false:
-  
-  - every time point reflects **the same underlying fluctuation**
-  - no new information is gained by observing additional time points
-
-The same variability is simply being **repeated over time**.
-
----
-  
-## Variance dilution: spreading one fluctuation across many points
-  
-  Here is the key intuition.
-
-The total amount of variability in the data is fixed.  
-If that variability lives in **one coherent direction** (e.g. a global vertical shift), then uncertainty about the curve as a whole should be **large**.
-
-Pointwise methods, however, implicitly:
-  
-  - treat each time point as an independent degree of freedom  
-- distribute this single source of variability across many assumed degrees of freedom  
-- thereby making uncertainty at each point look deceptively small  
-
-This is not because variance is computed incorrectly, but because it is **assigned to the wrong level of the data structure**.
-
-The variability belongs to the curve — not to individual time points.
-
----
-  
-  ## Why this matters for inference
-  
-  This mismatch becomes relevant whenever we ask **curve-level questions**, for example:
-  
-  - *Does a new curve lie within the expected range?*  
-  - *How uncertain is the entire trajectory?*  
-  - *Do two functional signals differ in a meaningful way?*  
-  
-  Pointwise bands answer a weaker question:
-  
-  > *Is this value plausible at this specific time point?*
-  
-  Functional inference addresses a stronger one:
-  
-  > *Is the entire curve plausible as a single object?*
-  
-  By ignoring how tightly time points are coupled, pointwise methods underestimate how often **whole curves** should be considered unusual.
-
----
-  
-## Optional illustration
-  
-  The following simple simulation illustrates the idea.  
-All curves differ only by a vertical shift.
+Let's simulate 25 curves in each scenario and add two types of prediction bands. The first is a theoretical 95% pointwise band, assuming the population mean and SD are known. The second is a nominal 95% simultaneous prediction band estimated from the simulated curves using [funbootband](https://CRAN.R-project.org/package=funbootband). One Fourier harmonic is enough to reconstruct these particular curves exactly.
 
 ```{r}
-library(tidyverse)
+#| label: fig-curves-and-bands
+#| fig-cap: "Theoretical 95% pointwise prediction limits (dotted lines) and estimated 95% simultaneous prediction bands (grey areas). Orange curves leave the pointwise band at least once on the grid."
+#| fig-width: 9
+#| fig-height: 4.5
+library(ggplot2)
+library(reshape2)
+library(funbootband)
 
 set.seed(1)
 
-t <- seq(0, 1, length.out = 100)
-n <- 30
+t <- seq(0, 1, length.out = 201)
+n <- 25
+mu <- sin(2 * pi * t)
+z <- qnorm(.975)
 
-offsets <- rnorm(n, sd = 1)
+# Two scenarios with identical pointwise variance
+Y1 <- outer(mu, rep(1, n)) + rep(rnorm(n), each = length(t))
 
-df <- purrr::map_dfr(seq_len(n), function(i) {
-  tibble(
-    t = t,
-    y = sin(2 * pi * t) + offsets[i],
-    id = i
-  )
-})
+Y2 <- outer(mu, rep(1, n)) +
+  outer(cos(2 * pi * t), rnorm(n)) +
+  outer(sin(2 * pi * t), rnorm(n))
 
-df %>%
-  ggplot(aes(t, y, group = id)) +
-  geom_line(alpha = 0.5) +
-  stat_summary(
-    aes(group = 1),
-    fun = mean,
-    geom = "line",
-    linewidth = 1.2
-  ) +
-  theme_minimal() +
-  labs(
-    title = "Curves differ only by a vertical shift",
-    subtitle = "Pointwise variance is identical across time but reflects one shared fluctuation",
-    x = "Time",
-    y = "Signal"
-  )
+
+# calculate simultaneous prediction bands
+pb1 <- band(Y1, type = "prediction", alpha = .05,
+            k.coef = 1, B = 500)
+
+pb2 <- band(Y2, type = "prediction", alpha = .05,
+            k.coef = 1, B = 500)
+
+
+scenarios <- c("Vertical shifts", "Changes in shape")
+Y <- list(Y1, Y2)
+pb <- list(pb1, pb2)
+
+df <- data.frame()
+bounds <- data.frame()
+
+# prepare data for plotting
+for (i in 1:2) {
+  
+  # does the whole curve stay within the pointwise limits?
+  inside <- apply(abs(Y[[i]] - mu) <= z, 2, all)
+  
+  tmp <- melt(Y[[i]])
+  names(tmp) <- c("time", "curve", "y")
+  
+  tmp$t <- t[tmp$time]
+  tmp$scenario <- scenarios[i]
+  tmp$coverage <- ifelse(inside[tmp$curve], "Inside", "Outside")
+  
+  df <- rbind(df, tmp)
+  
+  bounds <- rbind(bounds,
+                  data.frame(t = t,
+                             mean = pb[[i]]$mean,
+                             lower = pb[[i]]$lower,
+                             upper = pb[[i]]$upper,
+                             scenario = scenarios[i]))
+}
+
+df$scenario <- factor(df$scenario, levels = scenarios)
+df$coverage <- factor(df$coverage, levels = c("Inside", "Outside"))
+bounds$scenario <- factor(bounds$scenario, levels = scenarios)
+
+
+# theoretical pointwise limits (same for both scenarios)
+pw <- data.frame(t = t, lower = mu - z, upper = mu + z)
+
+
+ggplot(df, aes(t, y)) +
+  geom_ribbon(data = bounds, 
+              aes(x = t, ymin = lower, ymax = upper),
+              inherit.aes = FALSE, fill = "grey85") +
+  geom_line(aes(group = curve, colour = coverage),
+            alpha = .7, linewidth = .45) +
+  geom_line(data = bounds, aes(t, mean),
+            inherit.aes = FALSE,
+            linewidth = .8, linetype = "dashed") +
+  geom_line(data = pw, aes(t, lower),
+            inherit.aes = FALSE, linetype = "dotted") +
+  geom_line(data = pw, aes(t, upper),
+            inherit.aes = FALSE, linetype = "dotted") +
+  facet_wrap(~ scenario) +
+  scale_colour_manual(values = c("Inside" = "grey45",
+                                 "Outside" = "#D55E00"),
+                      drop = FALSE) +
+  labs(x = "Normalized domain", y = "Signal", colour = "Pointwise band") +
+  theme_minimal(base_size = 12) +
+  theme(legend.position = "bottom")
+```
+
+The dotted lines in @fig-curves-and-bands are the theoretical pointwise prediction limits. They are identical in both panels because the population mean and pointwise SD are identical. At any fixed time point, the probability that a randomly drawn curve lies between these limits at that particular time point is 95%.
+
+The grey area is the estimated simultaneous prediction band, and the dashed line is the estimated mean. Orange curves are those that leave the dotted limits at least once. On the left, a curve can only move up or down as a whole. On the right, a curve can cross the limits in one region while staying well within them elsewhere.
+
+The grey bands are estimated separately from the two samples of 25 curves, so their widths also reflect sampling and bootstrap variability. The figure is meant to illustrate the difference between the two types of bands, not to validate their empirical coverage.
+
+### Where things get interesting
+
+In the first scenario a curve is either inside the theoretical pointwise band everywhere or outside it everywhere. So the probability of covering an entire curve with this band is still 95%.
+
+In the second scenario, a curve can leave the pointwise band in several places. For these particular curves, the theoretical probability of covering the entire continuous curve can actually be calculated quite easily. The numbers below refer to the dotted limits, not the estimated grey bands.
+
+```{r}
+#| label: coverage
+#| include: false
+coverage_shift <- 2 * pnorm(z) - 1
+# Over a full cycle, the maximum absolute deviation is sqrt(a^2 + b^2).
+# Its square follows a chi-squared distribution with two degrees of freedom.
+coverage_shape <- pchisq(z^2, df = 2)
+```
+
+| Scenario | Coverage at one time point | Coverage of the entire curve |
+|:--|--:|--:|
+| Vertical shifts | 95% | `r round(100 * coverage_shift, 1)`% |
+| Changes in shape | 95% | `r round(100 * coverage_shape, 1)`% |
+
+Quite a difference given that both sets of curves have exactly the same theoretical pointwise variance. To achieve 95% simultaneous coverage with symmetric bands of constant width around the known mean, the first scenario needs a half-width of just `r round(z, 2)` SDs, while the second needs `r round(sqrt(qchisq(.95, df = 2)), 2)` SDs. That is about `r round(100 * (sqrt(qchisq(.95, df = 2)) / z - 1))`% wider, even though the pointwise variance hasn't changed at all.
+
+As another (rather extreme) example, if values at ten time points were completely independent, the probability of covering all ten with a 95% pointwise band would be $0.95^{10}$, or about `r round(100 * .95^10)`%. The issue is not that the pointwise variance is underestimated. It is that there are more opportunities for the curve to leave the band.
+
+### What I take away
+
+Pointwise variance tells us how much curves vary at a particular time point, but it doesn't tell us how they vary together across time. This is what makes the covariance structure so important when constructing simultaneous bands.
+
+I have used prediction bands here because I find the intuition easier to grasp with individual curves, but the same distinction applies to confidence bands for a mean function (where it is the dependence across time points of the estimated mean that matters).
