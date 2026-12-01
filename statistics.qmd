@@ -1,0 +1,15 @@
+---
+title: "Statistics"
+subtitle: "Statistical methods, concepts, and computational examples"
+listing:
+  contents:
+    - posts/**/*.qmd
+    - '!posts/software-contributions/**'
+  sort: "date desc"
+  type: default
+  categories: true
+  sort-ui: true
+  filter-ui: true
+page-layout: full
+toc: false
+---

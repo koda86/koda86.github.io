@@ -3712,7 +3712,7 @@ Figure&nbsp;1: Theoretical 95% pointwise prediction limits (dotted lines) and es
 </div>
 </div>
 </div>
-<p>The dotted lines in Figure&nbsp;1 are the theoretical pointwise prediction limits. They are identical in both panels because the population mean and pointwise SD are identical. At any given time point, the probability of a new observation lying between these lines is 95%.</p>
+<p>The dotted lines in Figure&nbsp;1 are the theoretical pointwise prediction limits. They are identical in both panels because the population mean and pointwise SD are identical. At any fixed time point, the probability that a randomly drawn curve lies between these limits at that particular time point is 95%.</p>
 <p>The grey area is the estimated simultaneous prediction band, and the dashed line is the estimated mean. Orange curves are those that leave the dotted limits at least once. On the left, a curve can only move up or down as a whole. On the right, a curve can cross the limits in one region while staying well within them elsewhere.</p>
 <p>The grey bands are estimated separately from the two samples of 25 curves, so their widths also reflect sampling and bootstrap variability. The figure is meant to illustrate the difference between the two types of bands, not to validate their empirical coverage.</p>
 </section>

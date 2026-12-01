@@ -167,6 +167,10 @@ window.Quarto = {
 <span class="menu-text">Home</span></a>
   </li>  
   <li class="nav-item">
+    <a class="nav-link" href="../statistics.html"> 
+<span class="menu-text">Statistics</span></a>
+  </li>  
+  <li class="nav-item">
     <a class="nav-link" href="../about.html"> 
 <span class="menu-text">About</span></a>
   </li>  
@@ -361,7 +365,7 @@ Figure&nbsp;1: Theoretical 95% pointwise prediction limits (dotted lines) and es
 </div>
 </div>
 </div>
-<p>The dotted lines in <a href="#fig-curves-and-bands" class="quarto-xref">Figure&nbsp;1</a> are the theoretical pointwise prediction limits. They are identical in both panels because the population mean and pointwise SD are identical. At any given time point, the probability of a new observation lying between these lines is 95%.</p>
+<p>The dotted lines in <a href="#fig-curves-and-bands" class="quarto-xref">Figure&nbsp;1</a> are the theoretical pointwise prediction limits. They are identical in both panels because the population mean and pointwise SD are identical. At any fixed time point, the probability that a randomly drawn curve lies between these limits at that particular time point is 95%.</p>
 <p>The grey area is the estimated simultaneous prediction band, and the dashed line is the estimated mean. Orange curves are those that leave the dotted limits at least once. On the left, a curve can only move up or down as a whole. On the right, a curve can cross the limits in one region while staying well within them elsewhere.</p>
 <p>The grey bands are estimated separately from the two samples of 25 curves, so their widths also reflect sampling and bootstrap variability. The figure is meant to illustrate the difference between the two types of bands, not to validate their empirical coverage.</p>
 </section>
@@ -977,7 +981,7 @@ Figure&nbsp;1: Theoretical 95% pointwise prediction limits (dotted lines) and es
 <span id="cb2-122"><a href="#cb2-122" aria-hidden="true" tabindex="-1"></a>  <span class="fu">theme</span>(<span class="at">legend.position =</span> <span class="st">"bottom"</span>)</span>
 <span id="cb2-123"><a href="#cb2-123" aria-hidden="true" tabindex="-1"></a><span class="in">```</span></span>
 <span id="cb2-124"><a href="#cb2-124" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb2-125"><a href="#cb2-125" aria-hidden="true" tabindex="-1"></a>The dotted lines in @fig-curves-and-bands are the theoretical pointwise prediction limits. They are identical in both panels because the population mean and pointwise SD are identical. At any given time point, the probability of a new observation lying between these lines is 95%.</span>
+<span id="cb2-125"><a href="#cb2-125" aria-hidden="true" tabindex="-1"></a>The dotted lines in @fig-curves-and-bands are the theoretical pointwise prediction limits. They are identical in both panels because the population mean and pointwise SD are identical. At any fixed time point, the probability that a randomly drawn curve lies between these limits at that particular time point is 95%.</span>
 <span id="cb2-126"><a href="#cb2-126" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb2-127"><a href="#cb2-127" aria-hidden="true" tabindex="-1"></a>The grey area is the estimated simultaneous prediction band, and the dashed line is the estimated mean. Orange curves are those that leave the dotted limits at least once. On the left, a curve can only move up or down as a whole. On the right, a curve can cross the limits in one region while staying well within them elsewhere.</span>
 <span id="cb2-128"><a href="#cb2-128" aria-hidden="true" tabindex="-1"></a></span>

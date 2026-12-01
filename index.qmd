@@ -7,13 +7,13 @@ format:
 listing:
   id: latest
   contents:
-    - posts/**/*.qmd
-    - '!posts/software-contributions/**'
+  - posts/**/*.qmd
+  - '!posts/software-contributions/**'
   sort: "date desc"
   type: default
-  categories: true
+  max-items: 2
+  categories: false
   feed: true
-page-layout: full
 ---
 
 Welcome to my blog.
@@ -23,6 +23,8 @@ This is intended to be a collection of ongoing and past projects, papers, coding
 ## Latest Posts
 ::: {#latest}
 :::
+
+[View all statistics posts →](statistics.qmd)
 
 ## Software Contributions
 
@@ -73,18 +75,43 @@ What follows are various versions of the functional bootstrap bands (ongoing dev
 The [FunBootBand](https://koda86.github.io/FunBootBand/) package contains a function to generate statistical (prediction or confidence) bands from curve data using a functional approach and bootstrapping.
 
 ```{r echo=FALSE}
-# devtools::install_github("koda86/FunBootBand")
-library(FunBootBand)
 
-prediction.band <- band(data,
-                        type = "prediction",
-                        B = 5,
-                        alpha = 0.05,
-                        iid = TRUE)
+library(funbootband)
 
-plot(data[, 1], type = "l", ylim = c(-3, 3), ylab = "Amplitude")
-apply(data, 2, function(x) lines(x)) |> invisible()
-apply(prediction.band, 1, function(x) lines(x, col = "red", lwd = 4)) |> invisible()
+set.seed(42)
+
+# Generate example curves
+t <- seq(0, 1, length.out = 101)
+
+Y <- replicate(30,
+  sin(2 * pi * t) +
+  rnorm(1, sd = 0.3) +
+  rnorm(1, sd = 0.2) * cos(2 * pi * t)
+)
+
+# Calculate simultaneous prediction band
+fit <- band(
+  Y,
+  type = "prediction",
+  alpha = 0.05,
+  B = 1000,
+  k.coef = 4,
+  iid = TRUE
+)
+
+# Plot curves and prediction band
+matplot(t, Y,
+        type = "l",
+        lty = 1,
+        col = "grey70",
+        xlab = "Normalized time",
+        ylab = "Amplitude",
+        ylim = range(Y, fit$lower, fit$upper))
+
+lines(t, fit$lower, col = "red", lwd = 2)
+lines(t, fit$upper, col = "red", lwd = 2)
+lines(t, fit$mean, col = "black", lwd = 2)
+```
 ```
 
 The development version of FunBootBand can be installed from GitHub with:

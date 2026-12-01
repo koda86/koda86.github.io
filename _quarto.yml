@@ -11,6 +11,8 @@ website:
     left:
       - text: "Home"
         href: index.qmd
+      - text: "Statistics"
+        href: statistics.qmd
       - text: "About"
         href: about.qmd
       - text: "Publications"
