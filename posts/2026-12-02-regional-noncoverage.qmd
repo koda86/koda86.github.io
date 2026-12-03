@@ -1,0 +1,546 @@
+---
+title: "Can simultaneous confidence bands be globally correct but locally unfair?"
+author: "Daniel Koska"
+date: 2026-12-02
+categories: [functional data, bootstrap, simulation, R]
+description: "A follow-up experiment on local roughness and regional noncoverage probabilities in simultaneous confidence bands using funbootband."
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    code-fold: true
+page-layout: article
+execute:
+  warning: false
+  message: false
+---
+
+In my [previous post](https://koda86.github.io/posts/2026-11-24-fourier-roughness-final.html) I looked at how well finite Fourier series can represent functional observations with varying degrees of roughness and if the reconstruction affects the coverage of simultaneous confidence and prediction bands constructed with my R package [`funbootband`](https://CRAN.R-project.org/package=funbootband).
+
+As I have mentioned in Part I, this is only the first step. The thing that caught my attention when reading the paper by [Liebl and Reimherr (2023)](https://doi.org/10.1093/jrsssb/qkad026) was the idea that even if a simultaneous band achieves nominal coverage probability, the probability of missing the true function may differ considerably between regions of the functional domain. That in itself is not overly surprising, but the idea that one can account for these local differences even within a functional data analysis (FDA) framework was new to me. Tbh, in my mind one of the main features of FDA is to solve the multiple comparisons problem, so then dividing curves into different regions kinda contradicts that. We might go into that a bit more detailed later (see union bound etc.). 
+
+So the working hypothesis for today is that simultaneous bands can be globally correct but locally unfair. This is not necessarily a question of how wide the band is in absolute terms. It is a question of where noncoverage is more likely to occur. In this post, I return to the simulated Matérn curves from Part I to see whether this issue also arises with `funbootband`. If that is the case, I might have to seriously think about adding a way to account for such regional differences to the `band()` function. For this post, I restrict the experiment to confidence bands and independent functional observations since that is what Liebl and Reimherr have done.
+
+```{r}
+#| label: setup
+#| include: false
+library(funbootband)
+library(ggplot2)
+library(knitr)
+
+# Published-study settings. Set FBB_PREVIEW=1 for a quick rendering check.
+preview <- identical(Sys.getenv("FBB_PREVIEW", unset = "0"), "1")
+M <- if (preview) 30L else 2000L
+B <- 10L # if (preview) 100L else 1000L
+n <- 60L
+alpha <- 0.05
+T_grid <- 161L
+t_grid <- seq(0, 1, length.out = T_grid)
+k <- 40L
+scenarios <- c("smooth", "rough_global", "rough_local")
+scenario_labels <- c(smooth = "Smooth", rough_global = "Globally rough",
+                     rough_local = "Locally rough")
+stopifnot(k <= floor((T_grid - 2) / 2))
+```
+
+```{r}
+#| label: preview-notice
+#| echo: false
+#| results: asis
+if (preview) cat("**Preview only:** The reduced Monte Carlo and bootstrap settings are for checking the document, not for interpreting the findings.\n\n")
+```
+
+### Global coverage and local noncoverage
+
+A nominal 95% simultaneous confidence band for a population mean function $\mu(t)$ over $t\in[0,1]$ is designed to satisfy
+
+$$P\{L(t)\leq\mu(t)\leq U(t)\ \text{for all }t\in[0,1]\}\geq 0.95.$$
+
+In this post all coverage probabilities refer to the observed grid rather than the continuous domain between grid points. The corresponding global noncoverage probability is the probability that the true mean falls outside the band at at least one grid point. A band can have the desired global noncoverage probability of 5% without telling us much about where those failures occur.
+
+In `funbootband`, the confidence band is of the form
+
+$$\hat\mu(t)\pm c_\alpha\,\widehat{\mathrm{SE}}\{\hat\mu(t)\},$$
+
+where $c_\alpha$ is a scalar critical value obtained from the bootstrap distribution of the maximum absolute studentized deviation over the entire grid. Although the estimated standard error (and therefore the absolute band width) can vary across the domain, the critical value is constant. Resampling entire curves accounts for dependence between grid points in the global calibration, but does not impose a constraint on regional noncoverage probabilities.
+
+#### A little thought experiment
+
+Suppose we have two equally long regions. The first contains two independent standard normal test statistics and the second contains twenty. All 22 statistics are independent. This is obviously not a realistic functional process, but it illustrates the effect of having different numbers of effectively distinct opportunities for a band crossing.
+
+With a common two-sided critical value $c$, the probability of no crossing among $m$ such statistics is $[2\Phi(c)-1]^m$. We can therefore calculate an exact critical value for 95% global coverage, rather than use a Bonferroni approximation. We can also construct an alternative band by allocating equal regional noncoverage probabilities while retaining exactly 95% global coverage under independence.
+
+```{r}
+#| label: tbl-toy
+#| tbl-cap: "Exact noncoverage probabilities in a simplified independent Gaussian example."
+m <- c(2, 20)
+c_global <- qnorm((1 + (1 - alpha)^(1 / sum(m))) / 2)
+p_common <- 1 - (1 - alpha)^(1 / length(m))
+c_adaptive <- qnorm((1 + (1 - p_common)^(1 / m)) / 2)
+kable(data.frame(
+  Region = c("Smooth", "Rough"),
+  Opportunities = m,
+  `Constant critical value` = rep(c_global, length(m)),
+  `Regional noncoverage (%)` = 100 * (1 - (2 * pnorm(c_global) - 1)^m),
+  `Adaptive critical value` = c_adaptive,
+  `Adaptive noncoverage (%)` = rep(100 * p_common, length(m)),
+  check.names = FALSE), digits = 2)
+```
+
+Both constructions have exactly the same global coverage in this example. The constant critical value, however, results in much more frequent noncoverage in the second region. The adaptive alternative narrows the band in the first region and widens it in the second. Note that the balanced regional probabilities in this particular example are slightly larger than $\alpha/2$ because independence is used in the global calibration. Equal regional probabilities and the stricter length-proportional bounds discussed below are not quite the same objective.
+
+This is essentially the problem that motivated the adaptive critical value function in Liebl and Reimherr (2023). For a prespecified partition of $[0,1]$, their definition of false positive rate balance requires the noncoverage probability over each interval $I_j$ to be no larger than $\alpha\,|I_j|$ (for the corresponding simultaneous tests), in addition to global control. Their method derives adaptive critical values using random process theory. I am interested in whether a related idea could eventually be implemented within the bootstrap framework of `funbootband`.
+
+### Back to the Matérn curves
+
+#### Curve simulation
+
+I use the same periodic Matérn covariance functions, mean function and roughness weights as in Part I. The simulated observations are of the form
+
+$$Y(t)=\mu(t)+0.6\{\sqrt{1-w(t)^2}Z_s(t)+w(t)Z_r(t)\},$$
+
+where $Z_s$ and $Z_r$ are independent unit-variance Gaussian processes. The smooth component uses $\nu=5/2$ and $\ell=0.16$, and the rough component $\nu=3/2$ and $\ell=0.045$. Both the smoothness parameter and length scale change between the components, so this is not an isolated comparison of either parameter.
+
+I investigate the three periodic scenarios from Part I: smooth curves ($w=0$), globally rough curves ($w=1$) and locally rough curves (with $w=1$ from 55% to 80% of the cycle and smooth transitions). The theoretical pointwise standard deviation is 0.6 everywhere before projection. The nonperiodic scenario is deliberately omitted because the Fourier endpoint constraint is a different issue.
+
+```{r}
+#| label: data-generator
+#| code-summary: "Code for the original Matérn data-generating functions"
+roughness_weight <- function(t, scenario) {
+  if (scenario == "rough_global") return(rep(1, length(t)))
+  if (scenario == "rough_local") {
+    # Smooth transitions into and out of the rough part of the cycle
+    up <- pmax(0, pmin(1, (t - 0.40) / 0.15))
+    down <- pmax(0, pmin(1, (0.95 - t) / 0.15))
+    return(sin(pi / 2 * sin(pi * up / 2)^2 * sin(pi * down / 2)^2))
+  }
+  if (scenario %in% c("smooth", "nonperiodic")) return(rep(0, length(t)))
+  stop("Unknown scenario: ", scenario)
+}
+
+population_mean <- function(t, scenario) {
+  mean_curve <- sin(2 * pi * t) + 0.35 * sin(4 * pi * t - 0.7) +
+    0.15 * cos(6 * pi * t)
+  if (scenario == "nonperiodic") mean_curve <- mean_curve + 0.8 * (t - 0.5)
+  mean_curve
+}
+
+# Matérn correlation on a circle (only the two nu values used here)
+matern_cor <- function(t, nu, ell) {
+  d <- abs(sin(pi * outer(t, t, "-"))) / pi
+  z <- sqrt(2 * nu) * d / ell
+  if (nu == 1.5) return((1 + z) * exp(-z))
+  if (nu == 2.5) return((1 + z + z^2 / 3) * exp(-z))
+  stop("Unknown nu")
+}
+
+# Exclude the duplicated endpoint before taking the Cholesky factor.
+# The factors only need to be computed once for the simulation grid.
+make_factors <- function(t) {
+  u <- head(t, -1)
+  list(smooth = chol(matern_cor(u, nu = 2.5, ell = 0.16)),
+       rough = chol(matern_cor(u, nu = 1.5, ell = 0.045)))
+}
+
+L <- make_factors(t_grid)
+
+draw_gp <- function(R, n) {
+  Z <- t(R) %*% matrix(rnorm(nrow(R) * n), ncol = n)
+  rbind(Z, Z[1, , drop = FALSE])
+}
+
+random_component <- function(t, w, n) {
+  R <- if (identical(t, t_grid)) L else make_factors(t)
+  # Mix independent processes, keeping the marginal variance constant
+  a <- sqrt(pmax(0, 1 - w^2))
+  if (all(w == 0)) return(draw_gp(R$smooth, n))
+  if (all(w == 1)) return(draw_gp(R$rough, n))
+  a * draw_gp(R$smooth, n) + w * draw_gp(R$rough, n)
+}
+
+simulate_sample <- function(scenario, t, n = 60L) {
+  w <- roughness_weight(t, scenario)
+  mu <- population_mean(t, scenario)
+  sigma <- 0.60
+  Y <- sweep(sigma * random_component(t, w, n), 1, mu, "+")
+  future <- mu + as.vector(sigma * random_component(t, w, 1L))
+  list(Y = Y, mu = mu, future = future)
+}
+
+fourier_Q <- function(T, k) {
+  stopifnot(k >= 0, k <= floor((T - 2) / 2))
+  u <- (seq_len(T) - 1) / (T - 1)  # same phase convention as funbootband
+  D <- matrix(1, nrow = T, ncol = 2L * k + 1L)
+  if (k > 0) {
+    for (j in seq_len(k)) {
+      D[, 2L * j] <- cos(2 * pi * j * u)
+      D[, 2L * j + 1L] <- sin(2 * pi * j * u)
+    }
+  }
+  qr.Q(qr(D))
+}
+
+project_on_Q <- function(X, Q) {
+  X <- as.matrix(X)
+  Q %*% crossprod(Q, X)  # least-squares fitted curves
+}
+```
+
+```{r}
+#| label: regions
+Q <- fourier_Q(T_grid, k)
+
+# Same windows as in Part I. Integer grid indices avoid boundary rounding.
+regions <- list(Smooth_window = 1L + (8L:48L),
+                Rough_window = 1L + (88L:128L))
+stopifnot(all(lengths(regions) == 41L))
+windows <- data.frame(region = c("Smooth window", "Rough window"),
+                      xmin = c(0.05, 0.55), xmax = c(0.30, 0.80))
+scenario_factor <- function(x) {
+  factor(x, levels = scenarios, labels = unname(scenario_labels[scenarios]))
+}
+```
+
+The two regions of interest are exactly those used to calculate regional reconstruction errors in Part I: $I_s=[0.05,0.30]$ and $I_r=[0.55,0.80]$. Both span one quarter of the movement cycle and contain 41 grid points (including both boundaries). In the locally rough scenario, the first window contains only the smooth component and the second only the rough component. In the other two scenarios these labels merely identify the same positions on the grid, not different degrees of roughness.
+
+I use `k.coef = 40` throughout. The mean consists of only the first three harmonics and is therefore represented exactly. This is important: any failure to cover the mean in this experiment cannot be attributed to truncation bias in the mean itself. The Fourier reconstruction still affects the covariance of the observed curves and hence the stochastic roughness relevant for calibration.
+
+```{r}
+#| label: fig-curves
+#| fig-cap: "Examples from the same three periodic Matérn scenarios. Shaded areas indicate the prespecified windows; orange identifies the window that is rough in the locally rough scenario."
+#| fig-width: 9
+#| fig-height: 6
+set.seed(20261202)
+examples <- setNames(lapply(scenarios, function(s) {
+  simulate_sample(s, t_grid, n = 300L)$Y
+}), scenarios)
+example_data <- do.call(rbind, lapply(scenarios, function(s) {
+  X <- examples[[s]][, 1:10, drop = FALSE]
+  data.frame(t = rep(t_grid, ncol(X)), curve = rep(seq_len(ncol(X)),
+             each = T_grid), value = as.vector(X), scenario = s)
+}))
+example_data$scenario <- scenario_factor(example_data$scenario)
+shade_colors <- c("Smooth window" = "#0072B2", "Rough window" = "#D55E00")
+
+p_curves <- ggplot(example_data, aes(t, value, group = curve)) +
+  geom_rect(data = windows, aes(xmin = xmin, xmax = xmax, ymin = -Inf,
+                                ymax = Inf, fill = region),
+            inherit.aes = FALSE, alpha = 0.10) +
+  geom_line(alpha = 0.6, linewidth = 0.45) +
+  facet_wrap(~ scenario, ncol = 1) +
+  scale_fill_manual(values = shade_colors) +
+  labs(x = "Normalized domain", y = "Y(t)", fill = NULL) +
+  theme_minimal(base_size = 12) + theme(legend.position = "bottom")
+p_curves
+```
+
+#### Is the difference in roughness still present after reconstruction?
+
+Since `funbootband` operates on reconstructed curves, it makes sense to check their roughness rather than only the roughness of the original observations. As in Part I, I calculate the RMS of increments of pointwise standardized residual curves, divided by the grid spacing. For differentiable processes this is a grid-based proxy for the local derivative variability of the standardized process. It is not a direct estimate of the regional noncoverage probability.
+
+```{r}
+#| label: fig-roughness
+#| fig-cap: "Pointwise SD and standardized increment RMS after Fourier reconstruction (40 harmonics), calculated from 300 illustrative curves per scenario."
+#| fig-width: 9
+#| fig-height: 5.5
+roughness_diagnostic <- do.call(rbind, lapply(scenarios, function(s) {
+  X <- project_on_Q(examples[[s]], Q)
+  centered <- sweep(X, 1, rowMeans(X), "-")
+  sd_t <- apply(centered, 1, sd)
+  Z <- sweep(centered, 1, sd_t, "/")
+  increments <- sweep(Z[-1, , drop = FALSE] -
+    Z[-nrow(Z), , drop = FALSE], 1, diff(t_grid), "/")
+  mids <- (head(t_grid, -1) + tail(t_grid, -1)) / 2
+  rbind(data.frame(t = t_grid, scenario = s, measure = "Pointwise SD",
+                   value = sd_t),
+        data.frame(t = mids, scenario = s,
+                   measure = "Standardized increment RMS / dt",
+                   value = sqrt(rowMeans(increments^2))))
+}))
+roughness_diagnostic$scenario <- scenario_factor(roughness_diagnostic$scenario)
+p_roughness <- ggplot(roughness_diagnostic, aes(t, value, color = scenario)) +
+  geom_rect(data = windows, aes(xmin = xmin, xmax = xmax, ymin = -Inf,
+                                ymax = Inf, fill = region),
+            inherit.aes = FALSE, alpha = 0.08, show.legend = FALSE) +
+  geom_line(linewidth = 0.7) +
+  scale_fill_manual(values = shade_colors) +
+  facet_wrap(~ measure, ncol = 1, scales = "free_y") +
+  labs(x = "Normalized domain", y = NULL, color = "Scenario") +
+  theme_minimal(base_size = 11) + theme(legend.position = "bottom")
+p_roughness
+```
+
+@fig-roughness provides a check on the process that is actually being analysed. The SD after projection need not be exactly constant, even though the theoretical SD of the original processes is constant. The standardized increment diagnostic helps distinguish variation in scale from variation in local dependence. In particular, if the locally rough scenario still has greater standardized increment variability in the second window, the intended contrast has survived reconstruction.
+
+### Where do the confidence bands fail?
+
+I now generate `r M` independent samples of `r n` curves for each scenario and construct a nominal 95% confidence band with `r B` bootstrap resamples per sample. I use the unmodified `funbootband::band()` function. The population mean is known, so for each simulated sample I can check exactly where it falls outside the band.
+
+For a region $I$, define its noncoverage probability as
+
+$$p_I=P\{\exists\,t\in I\cap\mathcal G:\ \mu(t)<L(t)\ \text{or}\ \mu(t)>U(t)\},$$
+
+where $\mathcal G$ is the observed grid. I estimate $p_I$ by the proportion of Monte Carlo repetitions in which at least one grid point in that region is missed.
+
+I calculate this probability for the entire domain, for each of the two windows, and also the **pointwise** noncoverage probability at each grid point. Note the distinction: pointwise noncoverage tells us how often a particular grid point is missed, whereas regional noncoverage tells us how often *any* point in the region is missed. Two regions can have similar pointwise noncoverage probabilities but different regional noncoverage probabilities.
+
+The regional events can overlap (the same confidence band can miss the mean in both windows), and failures can also occur outside these windows. Consequently, the two regional probabilities neither partition nor necessarily sum to the global noncoverage probability.
+
+```{r}
+#| label: simulation-functions
+#| code-summary: "Code for the Monte Carlo coverage experiment"
+run_coverage <- function(scenarios, M, B, n, alpha, k) {
+  records <- vector("list", length(scenarios) * M)
+  pointwise <- setNames(vector("list", length(scenarios)), scenarios)
+  counter <- 0L
+
+  for (s in scenarios) {
+    missed_count <- integer(T_grid)
+    width_sum <- numeric(T_grid)
+    for (r in seq_len(M)) {
+      sample <- simulate_sample(s, t_grid, n = n)
+      fit <- funbootband::band(sample$Y, type = "confidence",
+                              alpha = alpha, iid = TRUE, B = B, k.coef = k)
+      lower <- as.numeric(fit$lower)
+      upper <- as.numeric(fit$upper)
+      target <- as.numeric(project_on_Q(sample$mu, Q))
+      if (r == 1L) {
+        stopifnot(isTRUE(all.equal(target, sample$mu, tolerance = 1e-8)),
+                  isTRUE(all.equal(as.numeric(fit$mean),
+                    as.numeric(project_on_Q(rowMeans(sample$Y), Q)),
+                    tolerance = 1e-8)))
+      }
+      stopifnot(length(lower) == T_grid, length(upper) == T_grid,
+                all(is.finite(c(lower, upper))), all(lower <= upper))
+
+      missed <- target < lower | target > upper
+      width <- upper - lower
+      missed_count <- missed_count + missed
+      width_sum <- width_sum + width
+      miss_s <- any(missed[regions$Smooth_window])
+      miss_r <- any(missed[regions$Rough_window])
+      counter <- counter + 1L
+      records[[counter]] <- data.frame(
+        scenario = s, repetition = r,
+        global = any(missed), smooth = miss_s, rough = miss_r,
+        both = miss_s && miss_r,
+        difference = as.integer(miss_r) - as.integer(miss_s),
+        width_smooth = mean(width[regions$Smooth_window]),
+        width_rough = mean(width[regions$Rough_window]))
+    }
+    pointwise[[s]] <- data.frame(scenario = s, t = t_grid,
+      noncoverage = missed_count / M, mean_width = width_sum / M)
+  }
+  list(runs = do.call(rbind, records),
+       pointwise = do.call(rbind, pointwise))
+}
+
+# Wilson intervals quantify Monte Carlo uncertainty in estimated probabilities.
+wilson <- function(p, m, level = 0.95) {
+  z <- qnorm(1 - (1 - level) / 2)
+  center <- (p + z^2 / (2 * m)) / (1 + z^2 / m)
+  half <- z * sqrt(p * (1 - p) / m + z^2 / (4 * m^2)) /
+    (1 + z^2 / m)
+  data.frame(lo = pmax(0, center - half), hi = pmin(1, center + half))
+}
+```
+
+```{r}
+#| label: simulation-run
+#| code-summary: "Run the experiment and summarize the results"
+set.seed(20261203)
+mc <- run_coverage(scenarios, M, B, n, alpha, k)
+runs <- mc$runs
+pointwise <- mc$pointwise
+pointwise$scenario <- scenario_factor(pointwise$scenario)
+
+rates <- do.call(rbind, lapply(scenarios, function(s) {
+  x <- runs[runs$scenario == s, ]
+  p <- vapply(x[c("global", "smooth", "rough")], mean, numeric(1))
+  data.frame(scenario = s, region = names(p), p = unname(p),
+             wilson(unname(p), nrow(x)))
+}))
+rates$scenario <- scenario_factor(rates$scenario)
+rates$region <- factor(rates$region, levels = c("global", "smooth", "rough"),
+                       labels = c("Entire domain", "Smooth window", "Rough window"))
+
+paired <- do.call(rbind, lapply(scenarios, function(s) {
+  x <- runs[runs$scenario == s, ]
+  d <- mean(x$difference)
+  se <- sd(x$difference) / sqrt(nrow(x))
+  data.frame(scenario = s, difference = d, mcse = se,
+             lo = d - qnorm(0.975) * se, hi = d + qnorm(0.975) * se,
+             both = mean(x$both), width_smooth = mean(x$width_smooth),
+             width_rough = mean(x$width_rough))
+}))
+paired$scenario <- scenario_factor(paired$scenario)
+
+get_rate <- function(s, region) {
+  x <- rates[rates$scenario == scenario_labels[[s]] & rates$region == region, ]
+  stopifnot(nrow(x) == 1L)
+  x$p
+}
+pct <- function(p) sprintf("%.2f%%", 100 * p)
+pp <- function(p) sprintf("%+.2f pp", 100 * p)
+local <- paired[paired$scenario == "Locally rough", ]
+global_local <- rates[rates$scenario == "Locally rough" &
+                        rates$region == "Entire domain", ]
+```
+
+#### Global and regional noncoverage
+
+```{r}
+#| label: fig-regional
+#| fig-cap: "Estimated probabilities of missing the true mean anywhere in the entire domain or in either prespecified window. Error bars are individual 95% Wilson Monte Carlo intervals. Dashed lines indicate the nominal global noncoverage level (5%) and the length-proportional regional benchmark (1.25%)."
+#| fig-width: 9
+#| fig-height: 5
+benchmarks <- data.frame(region = levels(rates$region),
+                         p = c(alpha, alpha / 4, alpha / 4))
+benchmarks$region <- factor(benchmarks$region, levels = levels(rates$region))
+p_regional <- ggplot(rates, aes(scenario, 100 * p, color = region)) +
+  geom_hline(data = benchmarks, aes(yintercept = 100 * p),
+             linetype = "dashed", color = "grey35") +
+  geom_errorbar(aes(ymin = 100 * lo, ymax = 100 * hi), width = 0.14) +
+  geom_point(size = 2.8) +
+  facet_wrap(~ region, nrow = 1) +
+  scale_color_manual(values = c("Entire domain" = "grey30", shade_colors)) +
+  scale_y_continuous(limits = c(0, NA)) +
+  labs(x = NULL, y = "Noncoverage probability (%)") +
+  theme_minimal(base_size = 11) +
+  theme(legend.position = "none", axis.text.x = element_text(angle = 25, hjust = 1))
+p_regional
+```
+
+In the locally rough scenario, the estimated global noncoverage probability is `r pct(global_local$p)` (95% Monte Carlo interval: `r pct(global_local$lo)` to `r pct(global_local$hi)`). The corresponding global coverage is `r pct(1 - global_local$p)`. `r if (global_local$lo <= alpha && global_local$hi >= alpha) "The Monte Carlo interval includes the nominal global noncoverage level of 5%, although this is not proof of exact calibration." else "The Monte Carlo interval does not include the nominal global noncoverage level of 5%; global calibration therefore also deserves attention in this setting."`
+
+The estimated regional noncoverage probabilities in the same scenario are `r pct(get_rate("rough_local", "Smooth window"))` in the smooth window and `r pct(get_rate("rough_local", "Rough window"))` in the rough window. For comparison, the dashed regional lines show 1.25%, the length-proportional error budget $0.05\times0.25$ that would apply to these windows if they formed part of a partition satisfying the Liebl–Reimherr fairness constraint. These lines are not nominal regional error rates for the current `funbootband` method, which only targets global coverage. Nor does checking these two windows establish fairness over the entire domain.
+
+#### How large is the difference?
+
+Since both windows are evaluated on the *same* simulated sample, the estimates are paired. To quantify the difference, I calculate the indicator of a failure in the rough window minus the indicator of a failure in the smooth window for each Monte Carlo repetition. Its mean estimates $p_{I_r}-p_{I_s}$, and its sample standard deviation divided by $\sqrt{M}$ gives the Monte Carlo standard error of this difference.
+
+```{r}
+#| label: fig-paired-difference
+#| fig-cap: "Paired difference in regional noncoverage (rough window minus smooth window). Error bars are approximate individual 95% Monte Carlo intervals based on paired repetitions."
+#| fig-width: 8
+#| fig-height: 3.8
+p_difference <- ggplot(paired, aes(scenario, 100 * difference)) +
+  geom_hline(yintercept = 0, linetype = 2, color = "grey35") +
+  geom_errorbar(aes(ymin = 100 * lo, ymax = 100 * hi), width = 0.14) +
+  geom_point(size = 2.7, color = "#D55E00") +
+  labs(x = NULL, y = "Difference (percentage points)") +
+  theme_minimal(base_size = 12)
+p_difference
+```
+
+In the locally rough scenario the paired difference is `r pp(local$difference)` (MCSE `r sprintf("%.2f pp", 100 * local$mcse)`). `r if (local$lo > 0) "The rough window is missed more frequently than the smooth window, beyond what would be expected from Monte Carlo error alone according to this approximate interval." else if (local$hi < 0) "The estimated difference is in the opposite direction to the anticipated roughness effect, which calls for further investigation." else "The approximate Monte Carlo interval includes zero, so this experiment does not clearly establish a difference between the two windows."`
+
+The smooth and globally rough scenarios serve as controls: because their underlying covariance is stationary on the circle, there is no systematic roughness contrast between the windows before reconstruction. Small differences in these scenarios could be due to Monte Carlo variation or to the reconstruction and estimation procedure. In particular, the duplicate endpoint in the Fourier least-squares fit can slightly break rotational symmetry.
+
+#### What about the individual grid points?
+
+```{r}
+#| label: fig-pointwise
+#| fig-cap: "Pointwise empirical noncoverage of the true mean. These are descriptive estimates, not simultaneous confidence intervals for the noncoverage function."
+#| fig-width: 9
+#| fig-height: 5.5
+p_pointwise <- ggplot(pointwise, aes(t, 100 * noncoverage)) +
+  geom_rect(data = windows, aes(xmin = xmin, xmax = xmax, ymin = -Inf,
+                                ymax = Inf, fill = region),
+            inherit.aes = FALSE, alpha = 0.10) +
+  geom_line(linewidth = 0.6, color = "grey25") +
+  scale_fill_manual(values = shade_colors) +
+  facet_wrap(~ scenario, ncol = 1) +
+  labs(x = "Normalized domain", y = "Pointwise noncoverage (%)", fill = NULL) +
+  theme_minimal(base_size = 11) + theme(legend.position = "bottom")
+p_pointwise
+```
+
+@fig-pointwise is useful for understanding the spatial distribution of misses, but it answers a different question from @fig-regional. For example, consecutive points in a smooth region are more likely to cross the band together, whereas in a rough region there may be more opportunities for separate excursions. The chance of at least one crossing can therefore differ even if the pointwise probabilities are similar. The pointwise curves will themselves be noisy because noncoverage at an individual grid point is a relatively rare event.
+
+```{r}
+#| label: tbl-results
+#| tbl-cap: "Monte Carlo estimates of global coverage, regional noncoverage, paired imbalance and average regional band widths. Noncoverage in both windows is a joint probability, not a separate allocation of the error budget."
+#| echo: false
+results_table <- do.call(rbind, lapply(scenarios, function(s) {
+  x <- paired[paired$scenario == scenario_labels[[s]], ]
+  data.frame(Scenario = scenario_labels[[s]],
+    `Global coverage (%)` = 100 * (1 - get_rate(s, "Entire domain")),
+    `Smooth miss (%)` = 100 * get_rate(s, "Smooth window"),
+    `Rough miss (%)` = 100 * get_rate(s, "Rough window"),
+    `Both miss (%)` = 100 * x$both,
+    `Gap (pp)` = 100 * x$difference,
+    `MCSE gap (pp)` = 100 * x$mcse,
+    `Smooth width` = x$width_smooth, `Rough width` = x$width_rough,
+    check.names = FALSE)
+}))
+kable(results_table, digits = 2, row.names = FALSE)
+```
+
+The mean widths in @tbl-results are reported in the original measurement units, not standardized units. A difference in width alone does not establish that one region is better protected from noncoverage than another.
+
+### Could we make the calibration locally adaptive?
+
+The natural next question for me is whether the idea of an adaptive critical value function could be implemented without abandoning the existing bootstrap framework of `funbootband`.
+
+Instead of taking the maximum of the standardized bootstrap deviations $Z_b^*(t)$ over the entire grid immediately, one could first calculate maxima over a prespecified partition of the domain:
+
+$$M_{b,j}^*=\max_{t\in I_j\cap\mathcal G}|Z_b^*(t)|.$$
+
+The distributions of these regional maxima would reflect differences in local dependence, without explicitly estimating derivatives of the covariance function. One straightforward option would be to estimate regional critical values using bootstrap quantiles at levels $1-\alpha|I_j|$. If these local probabilities were accurately calibrated, the union bound would yield at least the nominal global coverage. The downside is that this can be conservative, especially when neighboring regions are strongly dependent.
+
+A different option would use the joint bootstrap distribution of the regional maxima to calibrate a set of relative critical values globally. The resulting band could have the form
+
+$$\hat\mu(t)\pm c_\alpha(t)\,\widehat{\mathrm{SE}}\{\hat\mu(t)\}.$$
+
+Joint recalibration might make better use of the dependence between regions, although it would not automatically preserve the formal length-proportional regional bounds of Liebl and Reimherr. That distinction would need to be investigated rather than assumed. And the choice of the partition, the stability of extreme regional quantiles and the potential loss of global efficiency are all open questions.
+
+These are ideas for future development, not new methods implemented or evaluated in this post.
+
+### What I take away
+
+**Global and local coverage are different properties.** A constant critical value can provide correct simultaneous coverage while allowing noncoverage to occur more frequently in some regions than in others. The independent Gaussian example demonstrates that this is possible even without approximation error or imperfect bootstrap calibration.
+
+**What about `funbootband`?** `r if (local$lo > 0 && global_local$lo <= alpha && global_local$hi >= alpha) "In the locally rough Matérn scenario, the experiment is consistent with nominal global coverage but shows a positive regional noncoverage imbalance. This is precisely the combination I wanted to investigate." else if (local$lo > 0) "In the locally rough Matérn scenario, the rough window has a higher estimated noncoverage probability, but global calibration also needs to be considered when interpreting this difference." else "The experiment does not clearly establish the anticipated positive regional imbalance in the locally rough scenario. This does not rule out imbalance for other roughness contrasts, grids or sample sizes."`
+
+**For the future development of the package**, I would like to explore adaptive bootstrap critical values, starting with confidence bands before considering prediction bands or repeated curves nested within subjects. The idea is to change where the band allocates uncertainty, not necessarily to make it uniformly wider or narrower.
+
+As with Part I, this is a small illustrative experiment rather than a comprehensive validation study. The results are conditional on the selected Matérn parameters, sample size, number of harmonics, grid and two fixed windows. I have not compared against `ffscb` here, and I am not claiming that the current method is generally invalid or that a proposed adaptive method would be superior.
+
+Maybe something for Part III.
+
+```{r}
+#| label: save-results
+#| include: false
+if (identical(Sys.getenv("FBB_SAVE_RESULTS", unset = "0"), "1")) {
+  out <- if (preview) "regional-coverage-preview" else "regional-coverage-results"
+  dir.create(out, showWarnings = FALSE)
+  write.csv(runs, file.path(out, "monte_carlo_runs.csv"), row.names = FALSE)
+  write.csv(rates, file.path(out, "noncoverage_summary.csv"), row.names = FALSE)
+  write.csv(paired, file.path(out, "paired_differences.csv"), row.names = FALSE)
+  write.csv(pointwise, file.path(out, "pointwise_noncoverage.csv"), row.names = FALSE)
+  saveRDS(list(config = list(M = M, B = B, n = n, alpha = alpha,
+    T_grid = T_grid, k = k, regions = regions, preview = preview,
+    seed = 20261203), runs = runs, rates = rates, paired = paired,
+    pointwise = pointwise, session = sessionInfo()), file.path(out, "results.rds"))
+  ggsave(file.path(out, "regional_noncoverage.png"), p_regional,
+         width = 9, height = 5, dpi = 180)
+  ggsave(file.path(out, "paired_difference.png"), p_difference,
+         width = 8, height = 3.8, dpi = 180)
+  ggsave(file.path(out, "pointwise_noncoverage.png"), p_pointwise,
+         width = 9, height = 5.5, dpi = 180)
+}
+```
+
+```{r}
+#| label: reproducibility
+#| echo: false
+#| results: asis
+cat("<details><summary>Reproducibility details</summary>\n\n")
+cat("```\n")
+cat("funbootband version: ", as.character(packageVersion("funbootband")), "\n", sep = "")
+cat("R version: ", R.version.string, "\n", sep = "")
+cat("M = ", M, "; B = ", B, "; n = ", n, "; k.coef = ", k, "\n", sep = "")
+cat("Monte Carlo seed: 20261203\n")
+cat("```\n\n</details>\n")
+```
